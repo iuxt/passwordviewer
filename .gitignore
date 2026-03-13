@@ -1,0 +1,29 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary
+*.test
+
+# Output
+*.out
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# BMAD workflow artifacts
+_bmad/
+_bmad-output/
+
+# Claude Code
+.claude/
+
+# OS
+Thumbs.db
+.DS_Store
