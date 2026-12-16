@@ -1,6 +1,7 @@
 package main
 
 import (
+	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -74,6 +75,13 @@ func wndProc(hwnd windows.HWND, msg uint32, wParam, lParam uintptr) uintptr {
 }
 
 func main() {
+	// Win32 message queues are per thread, and this is the thread that creates the
+	// window — so the message pump must stay on it. GetMessageW blocks, and the
+	// scheduler retakes its P while blocked; on return the goroutine can land on a
+	// different thread, whose queue holds none of our messages. The pump then waits
+	// forever on an empty queue and Windows ghosts the window as "Not Responding".
+	runtime.LockOSThread()
+
 	hInstance, _, _ := procGetModuleHandleW.Call(0)
 
 	if err := registerWindowClass(windows.Handle(hInstance)); err != nil {
