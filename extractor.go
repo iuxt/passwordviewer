@@ -9,81 +9,90 @@ import (
 
 // Async extraction result storage
 var (
-	extractResult     string
-	extractControlInfo string
-	extracting        bool
+	pendingResult extractOutcome
+	extracting    bool
 )
+
+// extractOutcome is produced on the worker goroutine and applied on the UI thread.
+type extractOutcome struct {
+	password string // bare password text — the only thing that ends up on the clipboard
+	control  string
+	status   string
+}
 
 func extractAndDisplay(hwnd windows.HWND) {
 	if extracting {
 		return // don't queue multiple extractions
 	}
 	extracting = true
-	setWindowText(hwndPasswordValue, "Reading...")
-	setWindowText(hwndDebugValue, "")
+	setWindowText(hwndPasswordValue, "")
+	setWindowText(hwndControlValue, "")
+	setStatus("Reading…")
 
 	// Run extraction in goroutine to avoid blocking the UI thread
 	go func() {
 		targetClass := getClassName(hwnd)
 		isPassword := isPasswordField(hwnd)
 
-		var text string
+		var text, method string
 		if isPassword {
-			text = getPasswordFieldText(hwnd)
+			text, method = getPasswordFieldText(hwnd)
 		} else {
-			text = getWindowText(hwnd)
+			text, method = getWindowText(hwnd), "via WM_GETTEXT (plain text control)"
 		}
 
-		displayText := text
-		if displayText == "" {
-			displayText = "(empty)"
-		}
+		control := fmt.Sprintf("%s  0x%08X", targetClass, uint32(hwnd))
 		if isPassword {
-			displayText = text + "  [PASSWORD]"
+			control += "  ·  password field"
+		}
+		status := method
+		if text == "" {
+			status = "(empty)  " + method
 		}
 
-		extractResult = displayText
-		extractControlInfo = fmt.Sprintf("%s (0x%08X)", targetClass, uint32(hwnd))
+		pendingResult = extractOutcome{password: text, control: control, status: status}
 
-		// Notify UI thread to update labels
+		// Notify UI thread to update controls
 		procPostMessageW.Call(uintptr(hwndMain), uintptr(WM_APP_EXTRACT_DONE), 0, 0)
 	}()
 }
 
 // onExtractDone is called on the UI thread when extraction completes.
 func onExtractDone() {
-	setWindowText(hwndPasswordValue, extractResult)
-	setWindowText(hwndControlValue, extractControlInfo)
+	r := pendingResult
+	setWindowText(hwndPasswordValue, r.password)
+	setWindowText(hwndControlValue, r.control)
+	setStatus(r.status)
+	// Pre-select the password so Ctrl+C / Enter copies it without clicking first
+	selectAllIn(hwndPasswordValue)
 	extracting = false
 }
 
 // getPasswordFieldText tries multiple approaches to read password text.
-func getPasswordFieldText(hwnd windows.HWND) string {
+// Returns the text and a status string describing the method (or the failure chain).
+func getPasswordFieldText(hwnd windows.HWND) (string, string) {
 	var dbg string
 
 	// Approach 1: Shellcode injection (32/64-bit aware)
 	text, err := readRemoteEditText(hwnd)
 	if err == nil && text != "" {
-		setWindowText(hwndDebugValue, "OK via injection")
-		return text
+		return text, "via shellcode injection"
 	}
 	if err != nil {
 		dbg += "1.Inject:" + err.Error() + " | "
+	} else {
+		dbg += "1.Inject:empty | "
 	}
 
 	// Approach 2: EM_GETLINE (might bypass password protection)
-	text = getEditLine(hwnd)
-	if text != "" {
-		setWindowText(hwndDebugValue, "OK via EM_GETLINE")
-		return text
+	if text = getEditLine(hwnd); text != "" {
+		return text, "via EM_GETLINE"
 	}
 	dbg += "2.EM_GETLINE:empty | "
 
 	// Approach 3: Remove ES_PASSWORD style, read, restore
-	text = readViaStyleRemoval(hwnd)
-	if text != "" {
-		setWindowText(hwndDebugValue, "OK via StyleRemoval")
-		return text
+	if text = readViaStyleRemoval(hwnd); text != "" {
+		return text, "via ES_PASSWORD style removal"
 	}
 	dbg += "3.StyleRemoval:empty | "
 
@@ -94,13 +103,11 @@ func getPasswordFieldText(hwnd windows.HWND) string {
 	procSendMessageW.Call(uintptr(hwnd), uintptr(EM_SETPASSWORDCHAR), pwChar, 0)
 	procInvalidateRect.Call(uintptr(hwnd), 0, 1)
 	if text != "" {
-		setWindowText(hwndDebugValue, "OK via SetPwdChar")
-		return text
+		return text, "via EM_SETPASSWORDCHAR reset"
 	}
 	dbg += "4.SetPwdChar:empty"
 
-	setWindowText(hwndDebugValue, dbg)
-	return ""
+	return "", dbg
 }
 
 // getEditLine uses EM_GETLINE to read line 0 from an edit control.
@@ -123,7 +130,7 @@ func getEditLine(hwnd windows.HWND) string {
 // readViaStyleRemoval removes ES_PASSWORD style, reads text, restores style.
 func readViaStyleRemoval(hwnd windows.HWND) string {
 	// Get current style
-	style, _, _ := procGetWindowLongPtrW.Call(uintptr(hwnd), uintptr(0xFFFFFFF0))
+	style, _, _ := procGetWindowLongPtrW.Call(uintptr(hwnd), gwlStyle)
 	if style == 0 {
 		return ""
 	}
@@ -134,7 +141,7 @@ func readViaStyleRemoval(hwnd windows.HWND) string {
 
 	// Remove ES_PASSWORD
 	newStyle := style &^ ES_PASSWORD
-	procSetWindowLongPtrW.Call(uintptr(hwnd), uintptr(0xFFFFFFF0), newStyle)
+	procSetWindowLongPtrW.Call(uintptr(hwnd), gwlStyle, newStyle)
 
 	// Also clear password char
 	pwChar, _, _ := procSendMessageW.Call(uintptr(hwnd), uintptr(EM_GETPASSWORDCHAR), 0, 0)
@@ -144,7 +151,7 @@ func readViaStyleRemoval(hwnd windows.HWND) string {
 	text := getWindowText(hwnd)
 
 	// Restore everything
-	procSetWindowLongPtrW.Call(uintptr(hwnd), uintptr(0xFFFFFFF0), style)
+	procSetWindowLongPtrW.Call(uintptr(hwnd), gwlStyle, style)
 	procSendMessageW.Call(uintptr(hwnd), uintptr(EM_SETPASSWORDCHAR), pwChar, 0)
 	procInvalidateRect.Call(uintptr(hwnd), 0, 1)
 

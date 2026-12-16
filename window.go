@@ -7,8 +7,8 @@ import (
 )
 
 const (
-	windowWidth  = 600
-	windowHeight = 250
+	windowWidth  = 640
+	windowHeight = 246
 	className    = "PasswordViewerClass"
 	windowTitle  = "Password Viewer"
 )
@@ -20,10 +20,18 @@ var (
 	hwndInstruction   windows.HWND
 	hwndPasswordLabel windows.HWND
 	hwndPasswordValue windows.HWND
+	hwndCopyButton    windows.HWND
+	hwndClearButton   windows.HWND
 	hwndControlLabel  windows.HWND
 	hwndControlValue  windows.HWND
-	hwndDebugLabel    windows.HWND
-	hwndDebugValue    windows.HWND
+	hwndStatusValue   windows.HWND
+	hwndTopmostCheck  windows.HWND
+	hwndHint          windows.HWND
+
+	uiFont        uintptr
+	monoFont      uintptr
+	crosshairFont uintptr
+	hAccel        uintptr
 )
 
 // Child control IDs
@@ -34,7 +42,18 @@ const (
 	idPasswordValue = 104
 	idControlLabel  = 105
 	idControlValue  = 106
+	idCopyButton    = 107
+	idClearButton   = 108
+	idStatusValue   = 109
+	idTopmostCheck  = 110
+	idHint          = 111
+	idSelectAll     = 1001 // Ctrl+A accelerator command
 )
+
+// Keyboard accelerators: Ctrl+A selects all text in the focused value field.
+var accelTable = []ACCEL{
+	{FVirt: FVIRTKEY | FCONTROL, Key: 'A', Cmd: idSelectAll},
+}
 
 func registerWindowClass(hInstance windows.Handle) error {
 	classNamePtr, err := windows.UTF16PtrFromString(className)
@@ -87,59 +106,120 @@ func createMainWindow(hInstance windows.Handle) (windows.HWND, error) {
 	return hwndMain, nil
 }
 
+// createAccelerators builds the keyboard accelerator table (Ctrl+A → select all).
+func createAccelerators() {
+	ret, _, _ := procCreateAcceleratorTableW.Call(
+		uintptr(unsafe.Pointer(&accelTable[0])),
+		uintptr(len(accelTable)),
+	)
+	hAccel = ret
+}
+
+// createFonts builds the fonts used by the controls.
+func createFonts() {
+	nameUI, _ := windows.UTF16PtrFromString("Segoe UI")
+	nameMono, _ := windows.UTF16PtrFromString("Consolas")
+	uiFont = createFont(-14, FW_NORMAL, nameUI)
+	monoFont = createFont(-17, FW_NORMAL, nameMono)
+	crosshairFont = createFont(-24, FW_BOLD, nameUI)
+}
+
+func createFont(height int32, weight uint32, face *uint16) uintptr {
+	ret, _, _ := procCreateFontW.Call(
+		uintptr(uint32(height)), 0, 0, 0, uintptr(weight),
+		0, 0, 0,
+		uintptr(DEFAULT_CHARSET), uintptr(OUT_DEFAULT_PRECIS), uintptr(CLIP_DEFAULT_PRECIS),
+		uintptr(CLEARTYPE_QUALITY), 0,
+		uintptr(unsafe.Pointer(face)),
+	)
+	return ret
+}
+
 func createChildControls(hInstance windows.Handle) {
+	createFonts()
+
 	staticClass, _ := windows.UTF16PtrFromString("STATIC")
+	editClass, _ := windows.UTF16PtrFromString("EDIT")
+	buttonClass, _ := windows.UTF16PtrFromString("BUTTON")
 
 	// Crosshair area — static without SS_NOTIFY so mouse events pass through to parent
 	crosshairText, _ := windows.UTF16PtrFromString("+")
-	hwndCrosshair = createStatic(staticClass, crosshairText,
+	hwndCrosshair = createControl(staticClass, crosshairText,
 		SS_CENTER|SS_SUNKEN|WS_VISIBLE|WS_CHILD,
-		10, 10, 40, 30, idCrosshair, hInstance)
+		14, 14, 44, 36, idCrosshair, hInstance)
 
 	// Instruction label
-	instrText, _ := windows.UTF16PtrFromString("Drag the crosshair to a password field")
-	hwndInstruction = createStatic(staticClass, instrText,
+	instrText, _ := windows.UTF16PtrFromString("Drag the crosshair onto a password field, then release")
+	hwndInstruction = createControl(staticClass, instrText,
 		SS_LEFT|WS_VISIBLE|WS_CHILD,
-		60, 15, 280, 20, idInstruction, hInstance)
+		68, 22, 440, 20, idInstruction, hInstance)
 
-	// Password label
+	// Password row: label + read-only edit (selectable / copyable) + buttons
 	pwdLabelText, _ := windows.UTF16PtrFromString("Password:")
-	hwndPasswordLabel = createStatic(staticClass, pwdLabelText,
-		SS_LEFT|WS_VISIBLE|WS_CHILD,
-		10, 60, 70, 20, idPasswordLabel, hInstance)
+	hwndPasswordLabel = createControl(staticClass, pwdLabelText,
+		SS_RIGHT|WS_VISIBLE|WS_CHILD,
+		14, 62, 68, 22, idPasswordLabel, hInstance)
 
-	// Password value
-	pwdValueText, _ := windows.UTF16PtrFromString("")
-	hwndPasswordValue = createStatic(staticClass, pwdValueText,
-		SS_LEFT|WS_VISIBLE|WS_CHILD,
-		85, 60, 500, 20, idPasswordValue, hInstance)
+	hwndPasswordValue = createControl(editClass, nil,
+		ES_READONLY|ES_AUTOHSCROLL|ES_NOHIDESEL|WS_TABSTOP|WS_VISIBLE|WS_CHILD,
+		88, 60, 340, 26, idPasswordValue, hInstance)
 
-	// Control label
+	copyText, _ := windows.UTF16PtrFromString("Copy")
+	hwndCopyButton = createControl(buttonClass, copyText,
+		BS_PUSHBUTTON|WS_TABSTOP|WS_VISIBLE|WS_CHILD,
+		438, 59, 82, 26, idCopyButton, hInstance)
+
+	clearText, _ := windows.UTF16PtrFromString("Clear")
+	hwndClearButton = createControl(buttonClass, clearText,
+		BS_PUSHBUTTON|WS_TABSTOP|WS_VISIBLE|WS_CHILD,
+		526, 59, 82, 26, idClearButton, hInstance)
+
+	// Control row: label + read-only edit
 	ctrlLabelText, _ := windows.UTF16PtrFromString("Control:")
-	hwndControlLabel = createStatic(staticClass, ctrlLabelText,
-		SS_LEFT|WS_VISIBLE|WS_CHILD,
-		10, 90, 70, 20, idControlLabel, hInstance)
+	hwndControlLabel = createControl(staticClass, ctrlLabelText,
+		SS_RIGHT|WS_VISIBLE|WS_CHILD,
+		14, 92, 68, 22, idControlLabel, hInstance)
 
-	// Control value
-	ctrlValueText, _ := windows.UTF16PtrFromString("")
-	hwndControlValue = createStatic(staticClass, ctrlValueText,
-		SS_LEFT|WS_VISIBLE|WS_CHILD,
-		85, 90, 500, 20, idControlValue, hInstance)
+	hwndControlValue = createControl(editClass, nil,
+		ES_READONLY|ES_AUTOHSCROLL|ES_NOHIDESEL|WS_TABSTOP|WS_VISIBLE|WS_CHILD,
+		88, 90, 520, 26, idControlValue, hInstance)
 
-	// Debug label
-	dbgLabelText, _ := windows.UTF16PtrFromString("Debug:")
-	hwndDebugLabel = createStatic(staticClass, dbgLabelText,
+	// Status / debug info (two lines)
+	statusText, _ := windows.UTF16PtrFromString("Ready")
+	hwndStatusValue = createControl(staticClass, statusText,
 		SS_LEFT|WS_VISIBLE|WS_CHILD,
-		10, 120, 70, 20, 107, hInstance)
+		88, 126, 520, 40, idStatusValue, hInstance)
 
-	// Debug value (multi-line area)
-	dbgValueText, _ := windows.UTF16PtrFromString("")
-	hwndDebugValue = createStatic(staticClass, dbgValueText,
-		SS_LEFT|WS_VISIBLE|WS_CHILD,
-		85, 120, 500, 80, 108, hInstance)
+	// Bottom row: always-on-top toggle + keyboard hints
+	topmostText, _ := windows.UTF16PtrFromString("Always on top")
+	hwndTopmostCheck = createControl(buttonClass, topmostText,
+		BS_AUTOCHECKBOX|WS_TABSTOP|WS_VISIBLE|WS_CHILD,
+		14, 172, 130, 22, idTopmostCheck, hInstance)
+
+	hintText, _ := windows.UTF16PtrFromString("Ctrl+A select all  ·  Ctrl+C copy  ·  Enter copies password")
+	hwndHint = createControl(staticClass, hintText,
+		SS_RIGHT|WS_VISIBLE|WS_CHILD,
+		150, 172, 458, 22, idHint, hInstance)
+
+	// Fonts: UI font everywhere, monospace for the password, large bold crosshair
+	for _, h := range []windows.HWND{
+		hwndInstruction, hwndPasswordLabel, hwndPasswordValue,
+		hwndCopyButton, hwndClearButton,
+		hwndControlLabel, hwndControlValue,
+		hwndStatusValue, hwndTopmostCheck, hwndHint,
+	} {
+		setControlFont(h, uiFont)
+	}
+	setControlFont(hwndPasswordValue, monoFont)
+	setControlFont(hwndCrosshair, crosshairFont)
+
+	// Stay above other windows by default so the result is visible right after a drag
+	procSendMessageW.Call(uintptr(hwndTopmostCheck), uintptr(BM_SETCHECK), uintptr(BST_CHECKED), 0)
+	setTopmost(true)
 }
 
-func createStatic(class, text *uint16, style uintptr, x, y, w, h int, id int, hInstance windows.Handle) windows.HWND {
+// createControl creates a child window of the main window.
+func createControl(class, text *uint16, style uintptr, x, y, w, h int, id int, hInstance windows.Handle) windows.HWND {
 	ret, _, _ := procCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(class)),
@@ -152,6 +232,13 @@ func createStatic(class, text *uint16, style uintptr, x, y, w, h int, id int, hI
 		0,
 	)
 	return windows.HWND(ret)
+}
+
+func setControlFont(hwnd windows.HWND, font uintptr) {
+	if hwnd == 0 || font == 0 {
+		return
+	}
+	procSendMessageW.Call(uintptr(hwnd), uintptr(WM_SETFONT), font, 1)
 }
 
 func setWindowText(hwnd windows.HWND, text string) {

@@ -7,16 +7,19 @@ Uses a crosshair drag-to-target UI pattern (similar to Spy++/BulletsPassView): d
 ## Features
 
 - **Crosshair drag-to-target** — drag the crosshair onto any password field to reveal it
+- **One-click copy** — the revealed password sits in a selectable read-only field, pre-selected after each read; copy with the **Copy** button, `Enter`, or `Ctrl+C`; `Ctrl+A` selects all
 - **32-bit and 64-bit process support** — automatically detects target process architecture and injects appropriate shellcode
 - **Multiple extraction methods** — shellcode injection (primary), EM_GETLINE, style removal, password char reset
 - **Pure Go** — no CGo, no GUI frameworks, raw Win32 API via `golang.org/x/sys/windows`
 - **Non-blocking UI** — async extraction via goroutines + PostMessage
+- **Always on top** (toggleable) — the result stays visible after dragging onto another app
 
 ## How It Works
 
 1. Press and hold the crosshair icon in the window
 2. Drag it over any password input field in another application
-3. Release the mouse button — the password is revealed
+3. Release the mouse button — the password is revealed and pre-selected
+4. Press `Enter` (or **Copy**) to put it on the clipboard; **Clear** wipes the fields
 
 For password-protected edit controls, the tool injects a small shellcode stub into the target process that calls `SendMessageW(hwnd, WM_GETTEXT, ...)` from inside the target, bypassing the cross-process password protection introduced in Windows XP SP2.
 
@@ -42,7 +45,9 @@ The `-H windowsgui` flag suppresses the console window.
 | File | Description |
 |------|-------------|
 | `main.go` | Entry point, window procedure, message loop |
-| `window.go` | Window class registration, main window and child controls |
+| `window.go` | Window class registration, main window, child controls, fonts |
+| `actions.go` | Copy / Clear / always-on-top, status messages, `Ctrl+A` |
+| `clipboard.go` | Clipboard access (`CF_UNICODETEXT`) |
 | `crosshair.go` | Crosshair drag state machine, highlight drawing |
 | `extractor.go` | Password extraction orchestration, multiple approaches |
 | `remotereader.go` | Shellcode injection engine, 32/64-bit support, PE export parsing |
@@ -69,16 +74,19 @@ This tool is intended for recovering your own forgotten passwords from running a
 ## 功能特性
 
 - **十字准星拖拽** — 将十字准星拖到任意密码框即可揭示密码
+- **一键复制** — 密码显示在可选中的只读文本框中，读取完成后自动全选；点击 **Copy**、按 `Enter` 或 `Ctrl+C` 即可复制，`Ctrl+A` 全选
 - **支持 32 位和 64 位进程** — 自动检测目标进程架构并注入相应的 shellcode
 - **多种提取方式** — shellcode 注入（主要方式）、EM_GETLINE、样式移除、密码字符重置
 - **纯 Go 实现** — 无 CGo，无 GUI 框架，通过 `golang.org/x/sys/windows` 直接调用 Win32 API
 - **UI 不阻塞** — 通过 goroutine + PostMessage 实现异步提取
+- **窗口置顶**（可关闭） — 拖到其他程序后结果依然可见
 
 ## 使用方式
 
 1. 按住窗口中的十字准星图标
 2. 将其拖动到其他应用程序的任意密码输入框上
-3. 松开鼠标 — 密码即被揭示
+3. 松开鼠标 — 密码即被揭示并自动全选
+4. 按 `Enter`（或点击 **Copy**）复制到剪贴板；**Clear** 清空结果
 
 对于受密码保护的编辑控件，工具会向目标进程注入一段小型 shellcode，从目标进程内部调用 `SendMessageW(hwnd, WM_GETTEXT, ...)`，绕过 Windows XP SP2 引入的跨进程密码保护机制。
 
@@ -104,7 +112,9 @@ go build -ldflags "-H windowsgui" -o passwordviewer.exe
 | 文件 | 说明 |
 |------|------|
 | `main.go` | 入口、窗口过程、消息循环 |
-| `window.go` | 窗口类注册、主窗口和子控件创建 |
+| `window.go` | 窗口类注册、主窗口、子控件、字体 |
+| `actions.go` | 复制 / 清空 / 窗口置顶、状态提示、`Ctrl+A` |
+| `clipboard.go` | 剪贴板访问（`CF_UNICODETEXT`） |
 | `crosshair.go` | 十字准星拖拽状态机、高亮绘制 |
 | `extractor.go` | 密码提取编排、多种提取方式 |
 | `remotereader.go` | Shellcode 注入引擎、32/64 位支持、PE 导出表解析 |

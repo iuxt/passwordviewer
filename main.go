@@ -15,6 +15,10 @@ func wndProc(hwnd windows.HWND, msg uint32, wParam, lParam uintptr) uintptr {
 		initCursors()
 		return 0
 
+	case WM_COMMAND:
+		onCommand(wParam)
+		return 0
+
 	case WM_LBUTTONDOWN:
 		if isCrosshairHit(lParam) {
 			onCrosshairMouseDown()
@@ -34,9 +38,26 @@ func wndProc(hwnd windows.HWND, msg uint32, wParam, lParam uintptr) uintptr {
 		}
 
 	case WM_SETCURSOR:
-		if dragging {
+		// Crosshair cursor while hovering the crosshair control (child statics
+		// forward WM_SETCURSOR to their parent) and while dragging.
+		if dragging || windows.HWND(wParam) == hwndCrosshair {
 			procSetCursor.Call(crosshairCur)
 			return 1
+		}
+
+	case WM_CTLCOLORSTATIC:
+		// Secondary text (hint, instruction, status) renders in gray on the window background
+		if ctl := windows.HWND(lParam); ctl == hwndStatusValue || ctl == hwndHint || ctl == hwndInstruction {
+			procSetTextColor.Call(wParam, uintptr(rgb(0x59, 0x59, 0x59)))
+			procSetBkMode.Call(wParam, uintptr(TRANSPARENT))
+			brush, _, _ := procGetSysColorBrush.Call(uintptr(COLOR_BTNFACE + 1))
+			return brush
+		}
+
+	case WM_TIMER:
+		if wParam == statusTimerID {
+			onStatusTimer()
+			return 0
 		}
 
 	case WM_APP_EXTRACT_DONE:
@@ -66,6 +87,8 @@ func main() {
 		return
 	}
 
+	createAccelerators()
+
 	procShowWindow.Call(uintptr(hwnd), 1)
 	procUpdateWindow.Call(uintptr(hwnd))
 
@@ -77,6 +100,17 @@ func main() {
 		)
 		if ret == 0 || int32(ret) == -1 {
 			break
+		}
+		// Accelerators (Ctrl+A), then dialog navigation (Tab focus traversal, Enter → copy)
+		if hAccel != 0 {
+			accel, _, _ := procTranslateAcceleratorW.Call(uintptr(hwnd), hAccel, uintptr(unsafe.Pointer(&msg)))
+			if accel != 0 {
+				continue
+			}
+		}
+		dialog, _, _ := procIsDialogMessageW.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&msg)))
+		if dialog != 0 {
+			continue
 		}
 		procTranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
 		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
